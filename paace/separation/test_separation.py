@@ -21,13 +21,20 @@ from .settling import Settling, air_properties, cyclone_size, thickener_area
 
 
 class TestSettling(unittest.TestCase):
-    def test_stokes_in_water_and_air(self):
-        quartz = Settling(2600, 1000, 1.14e-3)
-        self.assertAlmostEqual(quartz.stokes(1e-5), 7.65e-5, delta=1e-8)
-        self.assertAlmostEqual(quartz.stokes_diameter(7.64912281e-5), 1e-5, places=12)
-        self.assertAlmostEqual(quartz.stokes(1e-5, 2*g), 2*quartz.stokes(1e-5))
+    def test_stokes_force_balance(self):
+        particle = Settling(1850, 950, .0024)
+        diameter = 32e-6
+        speed = particle.stokes(diameter)
+        drag = 3 * math.pi * particle.mu * diameter * speed
+        weight = (particle.solid - particle.fluid) * g * math.pi * diameter**3 / 6
+        self.assertAlmostEqual(drag / weight, 1)
+        self.assertAlmostEqual(particle.stokes_diameter(speed), diameter, places=12)
+        self.assertAlmostEqual(particle.stokes(2*diameter) / speed, 4)
+        self.assertAlmostEqual(particle.stokes(diameter, 2*g) / speed, 2)
+
+    def test_air_properties(self):
         self.assertAlmostEqual(air_properties(0)[0], 1.293)
-        self.assertLess(air_properties(15)[1], air_properties(500)[1])
+        self.assertLess(air_properties(30)[1], air_properties(120)[1])
 
     def test_chart_axes_and_inverse(self):
         self.assertAlmostEqual(log_read(10, [(1, 1), (100, 1e4)]), 100)
@@ -58,54 +65,70 @@ class TestSettling(unittest.TestCase):
             chart_voidage(10, 1, curves={.2: points, .5: points})
 
     def test_sphere_and_thickener(self):
-        quartz = Settling(2600, 1000, 1e-3)
-        self.assertAlmostEqual(quartz.suspension_speed(1e-7)/quartz.stokes(1e-7), 1, places=5)
-        self.assertAlmostEqual(thickener_area(80/3.6, 0.08, 0.30, 1000, 0.0005), 32.59, places=2)
+        particle = Settling(2100, 990, .0014)
+        self.assertAlmostEqual(particle.suspension_speed(1e-7)/particle.stokes(1e-7), 1, places=5)
+        # 12 kg/s of feed yields 3 kg/s of sludge and 9 kg/s of clarified liquid.
+        self.assertAlmostEqual(thickener_area(12, .06, .24, 1000, .0006), 15)
         with self.assertRaises(ValueError):
             thickener_area(5, 0.2, 0.15, 1000, 0.001)
 
     def test_cyclone_mass_and_energy(self):
-        speed, diameter, dp = cyclone_size(1.7, 1.1, 160, 740)
-        self.assertAlmostEqual(area(diameter)*speed, 1.7)
-        self.assertAlmostEqual(dp, 160*1.1*speed**2/2)
+        speed, diameter, dp = cyclone_size(.84, 1.18, 96, 768)
+        self.assertAlmostEqual(speed, 4)
+        self.assertAlmostEqual(area(diameter)*speed, .84)
+        self.assertAlmostEqual(dp, 96*1.18*speed**2/2)
 
 
 class TestFiltration(unittest.TestCase):
     def test_additive_volumes_and_cake_balance(self):
-        self.assertAlmostEqual(1/suspension_density(0.10, 3000, 1000), 0.1/3000 + 0.9/1000)
-        dry = dry_mass(15000, 0.20, 0.30)
-        self.assertAlmostEqual(dry, 4200)
-        self.assertAlmostEqual(dry/0.20 - dry/0.70, 15000)
+        self.assertAlmostEqual(1/suspension_density(.25, 2400, 960), .25/2400 + .75/960)
+        # 800 kg of slurry produces 160 kg of cake and 640 kg of filtrate.
+        dry = dry_mass(640, .125, .375)
+        self.assertAlmostEqual(dry, 100)
+        self.assertAlmostEqual(dry/.125 - dry/.625, 640)
         with self.assertRaises(ValueError):
             dry_mass(1, 0.8, 0.3)
 
     def test_wash_and_cycle(self):
-        self.assertAlmostEqual(press_wash_time(2.5, 20, 2), 2)
-        self.assertAlmostEqual(press_wash_time(150, 20, 2, 1/1.5), 80)
-        time = wash_exposure(120, 2, 0.03, 1e-4) / 0.35
-        self.assertAlmostEqual(120 * math.exp(-0.35*1e-4*time/0.03), 2)
+        duration = press_wash_time(36, 48, 3)
+        self.assertAlmostEqual(duration, 18)
+        self.assertAlmostEqual(press_wash_time(36, 48, 3, .8), .8*duration)
+        self.assertEqual(press_wash_time(36, 48, 0), 0)
+
+    def test_wash_exposure(self):
+        # A fourfold dilution takes twice the exposure of a twofold dilution.
+        exposure = wash_exposure(64, 16, .024, .0002)
+        self.assertAlmostEqual(exposure, 2 * wash_exposure(64, 32, .024, .0002))
+        self.assertAlmostEqual(64 * math.exp(-exposure * .0002 / .024), 16)
+
+    def test_filter_capacity_scaling(self):
         self.assertAlmostEqual(filtrate_ratio(period=2/3)**2, 1.5)
         self.assertAlmostEqual(filtrate_ratio(surface=9, pressure=9), 27)
 
 
 class TestCentrifuges(unittest.TestCase):
     def test_annular_pressure(self):
-        p = wall_pressure(1100, 0.4, 0.5, 500)
-        self.assertAlmostEqual(p, 135707, delta=1)
-        self.assertAlmostEqual(wall_pressure(1100, 0.4, 0.5, 1000), 4*p)
-        v = ring_speed_limit(88.3e6, 7850, 0.6, 0.01, 1000, 0.4)
-        head = wall_pressure(1000, 0.4, 0.6, v*30/(math.pi*0.6))
-        self.assertAlmostEqual((7850*v**2 + head*0.6/0.01)/88.3e6, 1)
-        self.assertAlmostEqual(factor(0.5, 600), 201.215, delta=0.01)
+        rho, inner, outer = 970, .18, .32
+        p = wall_pressure(rho, inner, outer, 720)
+        # The radial acceleration is linear in radius.
+        mean_acceleration = (24*math.pi)**2 * (outer + inner) / 2
+        self.assertAlmostEqual(p, rho * mean_acceleration * (outer - inner))
+        self.assertAlmostEqual(wall_pressure(rho, inner, outer, 1440), 4*p)
+        v = ring_speed_limit(72e6, 7800, outer, .008, rho, inner)
+        head = wall_pressure(rho, inner, outer, v*30/(math.pi*outer))
+        self.assertAlmostEqual((7800*v**2 + head*outer/.008)/72e6, 1)
+        self.assertAlmostEqual(factor(outer, 720)*g, outer*(24*math.pi)**2)
         with self.assertRaises(ValueError):
-            wall_pressure(1100, 0.5, 0.4, 500)
+            wall_pressure(rho, outer, inner, 720)
 
     def test_inertia_and_losses(self):
-        drum, full = spin_energy(200, 300, 0.5, 800, 1)
-        _, half = spin_energy(200, 300, 0.5, 800, 0.5)
+        drum, full = spin_energy(95, 140, .3, 900, 1)
+        _, half = spin_energy(95, 140, .3, 900, .5)
+        rim_speed = 2*math.pi*.3*15
+        self.assertAlmostEqual(drum, 95*rim_speed**2/2)
+        self.assertAlmostEqual(full, 140*rim_speed**2/4)
         self.assertAlmostEqual(half/full, 1.5)
-        self.assertAlmostEqual((drum+half)/4800, 77.68, delta=0.01)
-        low, high = [friction_power(500, 0.07, 0.51, rpm, 1.293, 0.03) for rpm in (400, 800)]
+        low, high = [friction_power(235, .042, .31, rpm, 1.18, .016) for rpm in (450, 900)]
         self.assertAlmostEqual(high[0], low[0]*2)
         self.assertAlmostEqual(high[1], low[1]*8)
 
@@ -114,23 +137,28 @@ class TestCentrifuges(unittest.TestCase):
         expected = 2*math.pi*.22*.45*factor(.22, 850)*1.2e-5*.7
         self.assertAlmostEqual(rate / 3600, expected)
         self.assertAlmostEqual(clarifier_capacity(.22, .45, 850, 1.2e-5, .7, .5), rate/2)
-        params = (0.18, 0.164, 1600, 1200, 0.7225e-3)
-        d = decanter_cut(*params, 3)
-        self.assertAlmostEqual(d*1e6, 6.1594, places=4)
-        self.assertAlmostEqual(decanter_capacity(*params, 2*d), 12)
+        # At a 10 µm cut, the capacity is 3.5 × .20² × .25 × 1000 × .02² / .001.
+        params = (.20, .25, 2000, 1000, .001)
+        d = decanter_cut(*params, 14)
+        self.assertAlmostEqual(d*1e6, 10)
+        self.assertAlmostEqual(decanter_capacity(*params, 2*d), 56)
         with self.assertRaises(ValueError):
-            clarifier_capacity(0.285, 0.4, 1200, 1e-5, 0.45, 1.1)
+            clarifier_capacity(.22, .45, 850, 1.2e-5, .7, 1.1)
 
 
 class TestFluidizationAndMixing(unittest.TestCase):
     def test_bed_inversion_and_mass(self):
-        coal = Settling(660, *air_properties(180))
-        d = critical_diameter(coal, 0.2, 1e-4, 0.005)
-        self.assertAlmostEqual(minimum_speed(coal, d), 0.2)
-        eps = voidage(coal, d, 0.4)
-        self.assertAlmostEqual(bed_loss(coal, bed_height(0.4, eps), eps), bed_loss(coal, 0.4, 0.4))
+        particles = Settling(1450, *air_properties(65))
+        onset, height = .14, .72
+        d = critical_diameter(particles, onset, 5e-5, .002)
+        self.assertAlmostEqual(minimum_speed(particles, d), onset)
+        eps = voidage(particles, d, 1.8*onset)
+        self.assertGreater(eps, .4)
+        expanded = bed_height(height, eps)
+        self.assertAlmostEqual(expanded * (1 - eps), height * .6)
+        self.assertAlmostEqual(bed_loss(particles, expanded, eps), bed_loss(particles, height, .4))
         with self.assertRaises(ValueError):
-            critical_diameter(coal, 0.2, 0.003, 0.005)
+            critical_diameter(particles, onset, .002, .004)
 
     def test_impeller_power_and_inverses(self):
         self.assertAlmostEqual(mixing_re(900, .03, 2, .5), 15000)

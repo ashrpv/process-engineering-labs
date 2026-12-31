@@ -18,20 +18,26 @@ from .properties import (
 
 class TestBalances(unittest.TestCase):
     def test_inverse_mass_flows(self):
-        for given in (dict(feed=1500), dict(product=400), dict(vapor=1100)):
-            b = concentrate(.08, .30, **given)
-            self.assertAlmostEqual(b.feed, b.product+b.vapor)
-            self.assertAlmostEqual(b.product*.30, 120)
-            self.assertAlmostEqual(outlet_fraction(b.feed, .08, b.vapor), .30)
+        # Each stream determines the other two. The solute flow is 105 kg/h.
+        for given in (dict(feed=840), dict(product=300), dict(vapor=540)):
+            with self.subTest(given=given):
+                b = concentrate(.125, .35, **given)
+                self.assertAlmostEqual(b.feed, b.product + b.vapor)
+                self.assertAlmostEqual(b.feed * .125, 105)
+                self.assertAlmostEqual(b.product * .35, 105)
+                self.assertAlmostEqual(outlet_fraction(b.feed, .125, b.vapor), .35)
 
     def test_multiple_effects(self):
-        rows = effect_profile(1300, .09, .43, [1, 1.1, 1.21])
-        remaining = 1300
-        for i, (w, x) in enumerate(rows):
-            remaining -= w
-            self.assertAlmostEqual(remaining*x, 117)
-            self.assertAlmostEqual(w, rows[0][0]*1.1**i)
-        self.assertAlmostEqual(rows[-1][1], .43)
+        # 144 kg/h of solute in 360 kg/h of concentrate leaves 840 kg/h to evaporate.
+        weights = [3, 5, 4, 2]
+        rows = effect_profile(1200, .12, .40, weights)
+        remaining = 1200
+        for (vapor, fraction), weight in zip(rows, weights, strict=True):
+            self.assertAlmostEqual(vapor, 60 * weight)
+            remaining -= vapor
+            self.assertAlmostEqual(remaining * fraction, 144)
+        self.assertAlmostEqual(rows[-1][1], .40)
+        self.assertEqual(rows, effect_profile(1200, .12, .40, [6, 10, 8, 4]))
 
     def test_wet_steam_and_losses(self):
         # A 3600 kg/h feed at 1 kg/s, with half the mass vaporized.
@@ -92,11 +98,15 @@ class TestProperties(unittest.TestCase):
 
     @unittest.skipUnless(find_spec("CoolProp"), "CoolProp is optional for mass balances")
     def test_steam(self):
-        self.assertAlmostEqual(babo(107, atm), 107)
-        self.assertAlmostEqual(babo(107, .4*at), 81.5, delta=.2)
-        t = separator_temperature(.4*at, 6.1)
-        self.assertLess(water_pressure(t-1), water_pressure(t))
-        self.assertAlmostEqual(water_pressure(t-1)/at, .2953, delta=.001)
+        self.assertAlmostEqual(babo(104, atm), 104)
+        pressure = 62000
+        boiling = babo(104, pressure)
+        self.assertAlmostEqual(water_pressure(boiling) / pressure, water_pressure(104) / atm)
+        t = separator_temperature(pressure, 3.75)
+        self.assertLess(water_pressure(t), pressure)
+        self.assertAlmostEqual(water_pressure(t + 3.75), pressure, delta=.01)
+        with self.assertRaises(ValueError):
+            separator_temperature(pressure, -.5)
         self.assertEqual(compress_steam(at, at), 0)
         self.assertAlmostEqual(compress_steam(at, 2*at), 127600, delta=200)
 
@@ -113,7 +123,9 @@ class TestProperties(unittest.TestCase):
 class TestCrystallization(unittest.TestCase):
     def test_hydrate(self):
         # A 200 kg batch splits into 50 kg of hydrate and 150 kg of mother liquor.
-        xc, xm = 106/286, mass_fraction(1.5, 106)
+        # A dihydrate, with 144 g of dry salt per 180 g of crystals.
+        xc, xm = 144/180, mass_fraction(1.25, 144)
+        self.assertAlmostEqual(xm, 180/1180)
         x0 = (50*xc+150*xm)/200
         self.assertAlmostEqual(crystal_mass(200, x0, xm, xc), 50)
         self.assertEqual(crystal_mass(200, xm, xm, xc), 0)

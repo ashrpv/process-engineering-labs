@@ -17,7 +17,7 @@ The [flow and power lab](../../flow_and_power.ipynb) combines pipe losses with p
 
 Use metres, seconds, kilograms, pascals, Pa·s and watts. The notebook handles conversions at the boundaries.
 
-- `gas_density_pa` takes absolute Pa. The existing `gas_density` interface takes absolute atmospheres. Both take temperature in °C. `gas_viscosity_temp` takes kelvin.
+- `gas_density_pa` takes absolute pressure in Pa and `gas_density` in atm. Both take temperature in °C. `gas_viscosity_temp` takes kelvin.
 - `gas_volume` preserves the input volume or flow unit. Its default reference pressure is **101325 Pa**. For pressures expressed in atmospheres pass `normal_pressure=1` explicitly.
 - `bore` converts outside diameter and wall thickness from mm to an internal diameter in m. The flow argument to `velocity_tube_tube`, `velocity_hull_tube` and `reynolds_tube_tube` is in m³/h. Supply the outside diameter of the inner tube and inside diameter of the shell.
 - Supply `points=` for coil and velocity profile correlations. For valves pass `sizes=` and, when needed, `correction=`. All curves need strictly increasing abscissae.
@@ -40,3 +40,5 @@ re = reynolds(speed, diameter, rho, mu)
 factor = darcy_factor(re, 0.0002 / diameter)
 drop_pa = friction_loss(rho, speed, 10, diameter, factor)
 ```
+
+For examples of gas density, pressure, volume conversion and shell geometry, run `python -m paace.hydraulics.demo` from the repository root.

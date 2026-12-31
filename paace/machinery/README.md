@@ -1,6 +1,6 @@
 # Pumps, fans and compressors
 
-The [flow and power lab](../../flow_and_power.ipynb) shows how to combine a measured curve with a system model. Supply your own drive service factors to `installed_power_range(power, factors=(low, high))`.
+The [flow and power lab](../../flow_and_power.ipynb) shows how to combine a sample pump curve with a system model. Supply your own drive service factors to `installed_power_range(power, factors=(low, high))`.
 
 | Module | Operations |
 |---|---|

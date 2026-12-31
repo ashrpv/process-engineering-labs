@@ -18,13 +18,14 @@ from .pumps import (
 
 class TestMachinery(unittest.TestCase):
     def test_piston_displacement(self):
-        q = piston_flow(0.18, 0.29, 55)
-        self.assertAlmostEqual(q, math.pi*0.09**2 * 0.29*55/60)
-        self.assertAlmostEqual(piston_flow(0.18, 0.29, 55, rod=0), 2*q)
-        double = piston_flow(0.18, 0.29, 55, 0.9, rod=0.05)
-        self.assertAlmostEqual(double, 0.9*(2*q-piston_flow(0.05, 0.29, 55)))
+        # Two revolutions per second. A half-bore rod displaces a quarter of the area.
+        args = (.12, .16, 120)
+        q = piston_flow(*args)
+        self.assertAlmostEqual(q, math.pi*.06**2 * .16 * 2)
+        self.assertAlmostEqual(piston_flow(*args, rod=0), 2*q)
+        self.assertAlmostEqual(piston_flow(*args, .93, rod=.06), .93 * 1.75 * q)
         with self.assertRaises(ValueError):
-            piston_flow(0.18, 0.29, 55, rod=0.18)
+            piston_flow(*args, rod=.12)
 
     def test_power_and_suction(self):
         self.assertEqual(installed_power_range(800, factors=(1.25, 1.75)), (1000, 1400))
@@ -64,10 +65,12 @@ class TestMachinery(unittest.TestCase):
 
 class TestCompression(unittest.TestCase):
     def test_temperature_and_work(self):
-        t1, k, gas_r = 273.15, 1.4, 8310/29
-        work = specific_work(t1, 3.5, k, gas_r)
-        self.assertAlmostEqual(work/1000, 117.90, places=2)
-        self.assertAlmostEqual(work, gas_r*3.5*(t1*temperature_ratio(3.5, k)-t1))
+        # For k = 1.4 a pressure ratio of 1.25**3.5 gives T2/T1 = 1.25.
+        t1, k, gas_r = 288, 1.4, 287
+        ratio = 1.25**3.5
+        work = specific_work(t1, ratio, k, gas_r)
+        self.assertAlmostEqual(work, 3.5 * gas_r * 72)
+        self.assertAlmostEqual(work, gas_r * 3.5 * t1 * (temperature_ratio(ratio, k) - 1))
         self.assertEqual(specific_work(300, 1, k, gas_r), 0)
         with self.assertRaises(ValueError):
             specific_work(t1, 9, k, gas_r, 0)
@@ -79,14 +82,17 @@ class TestCompression(unittest.TestCase):
         self.assertGreater(work, 287*293.15*math.log(9))
 
     def test_stages_at_temperature_limit(self):
-        limit = pressure_limit(293.15, 413.15, 1.4)
-        self.assertAlmostEqual(293.15*temperature_ratio(limit, 1.4), 413.15)
-        self.assertEqual(stage_count(100, limit), 4)
+        limit = pressure_limit(305, 390, 1.35)
+        self.assertAlmostEqual(305 * temperature_ratio(limit, 1.35), 390)
+        self.assertEqual(stage_count(40, limit), 4)
+        self.assertEqual(stage_count(limit**3, limit), 3)
+        self.assertEqual(stage_count(limit**3 * 1.0001, limit), 4)
         self.assertEqual(stage_count(27, 3), 3)
         self.assertEqual(stage_count(27.001, 3), 4)
 
     def test_clearance(self):
-        self.assertAlmostEqual(volumetric_efficiency(3.5, 0.06, 1.2), 0.88957, places=5)
+        # The trapped gas triples its volume at this pressure ratio.
+        self.assertAlmostEqual(volumetric_efficiency(3**1.3, .045, 1.3), .91)
         for target in (0, 0.2, 1):
             ratio = ratio_for_efficiency(target, 0.07, 1.2)
             self.assertAlmostEqual(volumetric_efficiency(ratio, 0.07, 1.2), target)
@@ -103,14 +109,14 @@ class TestCompression(unittest.TestCase):
     def test_isobar_against_direct_flash(self):
         from CoolProp.CoolProp import PropsSI
 
-        p1, p2 = 20*98100, 70*98100
-        start = gas_isobar("CO2", p1, 258.15, 400)[0]
-        end = at_entropy(gas_isobar("CO2", p2, 305, 400), start.entropy)
+        p1, p2 = 1.3e6, 3.6e6
+        start = gas_isobar("CO2", p1, 286, 400)[0]
+        end = at_entropy(gas_isobar("CO2", p2, 295, 430), start.entropy)
         direct = PropsSI("H", "P", p2, "S", start.entropy, "CO2")
         self.assertAlmostEqual(end.enthalpy, direct, delta=1)  # J/kg
         self.assertGreater(end.enthalpy, start.enthalpy)
         with self.assertRaises(ValueError):
-            gas_isobar("CO2", p2, 260, 400)
+            gas_isobar("CO2", p2, 245, 430)
 
 
 if __name__ == "__main__":

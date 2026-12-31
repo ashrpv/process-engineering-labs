@@ -15,9 +15,13 @@ class DistillationTests(unittest.TestCase):
             mole(-.1, 18, 60)
 
     def test_steam_uses_pressure_difference_before_saturation_factor(self):
-        self.assertAlmostEqual(steam_per_kg(170, 125, .75, 92), 18*45/(92*125*.75))
+        # Equal partial pressures give one mole of steam per mole of solute.
+        full = steam_per_kg(96, 48, 1, 72)
+        self.assertAlmostEqual(full, .25)
+        self.assertAlmostEqual(steam_per_kg(96, 48, .8, 72), full/.8)
+        self.assertAlmostEqual(steam_per_kg(144, 48, .8, 72), 2*full/.8)
         with self.assertRaises(ValueError):
-            steam_per_kg(120, 125, .75, 92)
+            steam_per_kg(40, 48, .8, 72)
 
     def test_raoult_inverse(self):
         pressure, y = bubble([.25, .75], [800, 200])
