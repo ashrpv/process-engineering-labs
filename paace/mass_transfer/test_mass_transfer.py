@@ -4,7 +4,7 @@ import unittest
 from importlib.util import find_spec
 from math import ceil, log, pi
 
-from ..hydraulics.constants import STANDARD_PRESSURE_PA as ATM
+from ..hydraulics.constants import GRAVITY, KGF_CM2_TO_PA
 from ..hydraulics.correlations import interpolate
 from .absorption import OperatingLine, htu, ideal_diameter, tray_section
 from .composition import (
@@ -29,8 +29,8 @@ class TestComposition(unittest.TestCase):
             ratio(1)
 
     def test_equal_volumes(self):
-        rho = additive_density([(900/78, 78, 900), (1200/123, 123, 1200)])
-        self.assertAlmostEqual(rho, 1050)
+        rho = additive_density([(800/40, 40, 800), (1100/55, 55, 1100)])
+        self.assertAlmostEqual(rho, 950)
 
     def test_condensation_with_inert(self):
         # Initially 1 mol vapor + 4 mol inert. After cooling, 0.5 + 4 mol.
@@ -54,11 +54,13 @@ class TestComposition(unittest.TestCase):
 
 class TestAbsorption(unittest.TestCase):
     def test_regenerated_solvent(self):
-        line = OperatingLine.from_excess(.04, .85, .2, 1.4, .0015)
-        self.assertAlmostEqual(line.y_top, .006)
-        self.assertAlmostEqual(line.slope, 1.4*(.04-.006)/(.2-.0015))
+        # Solvent loading rises by 0.08 at 1.5 times the minimum flow.
+        line = OperatingLine.from_excess(.075, .80, .125, 1.5, .005)
+        self.assertAlmostEqual(line.y_top, .015)
+        self.assertAlmostEqual(line.x_bottom, .085)
+        self.assertAlmostEqual(line.slope, .75)
         self.assertAlmostEqual(line.liquid(line.gas(.04)), .04)
-        self.assertAlmostEqual(line.gas(line.x_bottom), .04)
+        self.assertAlmostEqual(line.gas(line.x_bottom), .075)
 
     def test_three_integrals(self):
         line = OperatingLine(.08, .01, 0, .04)
@@ -108,38 +110,57 @@ class TestAbsorption(unittest.TestCase):
     def test_column_dimensions(self):
         self.assertAlmostEqual(ideal_diameter(pi, 1), 2)
         self.assertAlmostEqual(htu(1, .1, 2, 10, .5), 1)
-        line = OperatingLine.from_excess(.07, .90, .07/.615, 1.3)
-        self.assertEqual(tray_section(line.stages(.615), .62, .6), (9, 4.8))
-        n, h = tray_section(ceil(line.stages(.615)), .62, .6)
-        self.assertEqual(n, 10)
-        self.assertAlmostEqual(h, 5.4)
+        # Round after applying the efficiency to the fractional stage count.
+        line = OperatingLine(4.25, 1, 0, 3.25)
+        theoretical = line.stages(1)
+        self.assertAlmostEqual(theoretical, 3.25)
+        self.assertEqual(tray_section(theoretical, .70, .5), (5, 2))
+        self.assertEqual(tray_section(ceil(theoretical), .70, .5), (6, 2.5))
 
 
 class TestTransport(unittest.TestCase):
     def test_diffusion(self):
-        d = gas_diffusivity(100, ATM, 78, 92, 96, 118.2)
-        self.assertAlmostEqual(d*1e6, 5.1324, places=4)
-        self.assertAlmostEqual(d, gas_diffusivity(100, ATM, 92, 78, 118.2, 96))
-        self.assertAlmostEqual(d, scale_diffusivity(2*d, 100, 2*ATM, ref_t=100))
+        # At 324 K, the square root of T is 18. The two molar volumes are perfect cubes.
+        pressure = 2 * KGF_CM2_TO_PA
+        d = gas_diffusivity(50.85, pressure, 20, 80, 27, 64)
+        self.assertAlmostEqual(d * 1e6, .43 * 18**3 * .25 / (2 * 49))
+        reverse = gas_diffusivity(50.85, pressure, 80, 20, 64, 27)
+        self.assertAlmostEqual(reverse / d, 1)
+        self.assertAlmostEqual(scale_diffusivity(d, 50.85, pressure*2, 50.85, pressure) / d, .5)
 
     def test_resistances(self):
         self.assertAlmostEqual(overall_gas(2, 4, 2), 1)
         self.assertAlmostEqual(overall_gas(2, 4, 2)/3, overall_gas(2/3, 4, 6))
 
     def test_gas_film(self):
-        result = gas_film(.95*.5, 50, .5, 13e-6, 16e-6, .05)
-        self.assertAlmostEqual(result.beta, .0285, delta=.00005)
-        with self.assertRaises(ValueError):
-            gas_film(10, 50, .5, 13e-6, 16e-6, .05)
+        # Choose Sc = 1 to isolate the Reynolds exponent.
+        packing = (80, 1.25, 1.25e-5, 1e-5, .034)
+        film = gas_film(.25, *packing)
+        self.assertAlmostEqual(film.re, 1000)
+        self.assertAlmostEqual(film.sc, 1)
+        self.assertAlmostEqual(film.beta * .034 / 1e-5, .407 * 1000**.655)
+        self.assertAlmostEqual(gas_film(.5, *packing).beta / film.beta, 2**.655)
+
+    def test_gas_film_limits(self):
+        packing = (80, 1.25, 1.25e-5, 1e-5, .034)
+        for flux, expected_re in [(.0025, 10), (2.5, 10000)]:
+            self.assertAlmostEqual(gas_film(flux, *packing).re, expected_re)
+        for flux in (.00249, 2.501):
+            with self.assertRaises(ValueError):
+                gas_film(flux, *packing)
 
     def test_liquid_film_units(self):
-        u, a, rho = 60/3600, 140*.86, 998
-        film = liquid_film(u*rho, 140, .86, rho, .001, 1.8e-9)
-        self.assertAlmostEqual(film.length*1e6, 46.78, delta=.01)
-        self.assertAlmostEqual(film.beta*1e4, 2.173, delta=.001)
-        self.assertAlmostEqual(liquid_htu(film), u/(a*film.beta))
-        faster = liquid_film(16*u*rho, 140, .86, rho, .001, 1.8e-9)
-        self.assertAlmostEqual(liquid_htu(faster)/liquid_htu(film), 2)
+        rho, mu, diffusivity = 1000, .0015, 1.5e-9
+        speed, area, wetting = .006, 125, .8
+        params = (area, wetting, rho, mu, diffusivity)
+        film = liquid_film(speed*rho, *params)
+        self.assertAlmostEqual(film.re, 160)
+        self.assertAlmostEqual(film.sc, 1000)
+        self.assertAlmostEqual(film.length**3 * GRAVITY / (mu/rho)**2, 1)
+        self.assertAlmostEqual(film.beta * film.length / diffusivity, .0021 * 160**.75 * 1000**.5)
+        self.assertAlmostEqual(liquid_htu(film), speed / (area * wetting * film.beta))
+        faster = liquid_film(16*speed*rho, *params)
+        self.assertAlmostEqual(liquid_htu(faster) / liquid_htu(film), 2)
 
 
 if __name__ == "__main__":

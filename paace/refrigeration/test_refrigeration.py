@@ -36,28 +36,30 @@ class CycleTests(unittest.TestCase):
             self.assertAlmostEqual(h(out,AT),h(t,50*AT),places=5)
 
     def test_recycle_limit(self):
-        c = recycle(300,200*AT,50*AT,1)
-        d = linde(300,200*AT)
-        self.assertAlmostEqual(c.fraction,d.fraction)
-        self.assertAlmostEqual(c.work,d.work)
+        c = recycle(294, 165*AT, 38*AT, 1)
+        d = linde(294, 165*AT)
+        self.assertAlmostEqual(c.fraction, d.fraction)
+        self.assertAlmostEqual(c.work, d.work)
 
     def test_losses(self):
-        a,b = (linde(300,200*AT,loss=loss) for loss in (0,10))
-        self.assertAlmostEqual((a.fraction-b.fraction)*(h(300,AT)-liquid_h()),10)
-        self.assertGreater(b.energy,a.energy)
+        a, b = (linde(294, 165*AT, loss=loss) for loss in (0, 7))
+        self.assertAlmostEqual((a.fraction - b.fraction) * (h(294, AT) - liquid_h()), 7)
+        self.assertGreater(b.energy, a.energy)
 
     def test_chiller(self):
-        p,t,tc = 200*AT,300,230
-        c = linde(t,p,precool=tc,chiller=4800)
-        q = h(tc,AT)-h(tc,p) - (h(t,AT)-h(t,p)) + c.fraction*(h(t,AT)-h(tc,AT))
-        self.assertAlmostEqual(c.work-compression_work(t,200),q*3600/4800)
+        p, t, tc = 165*AT, 294, 235
+        c = linde(t, p, precool=tc, chiller=5400)
+        q = h(tc, AT) - h(tc, p) - (h(t, AT) - h(t, p)) + c.fraction*(h(t, AT) - h(tc, AT))
+        self.assertAlmostEqual(c.work - compression_work(t, 165), q*3600/5400)
 
     def test_expander_recovery(self):
-        args = (300,40*AT,200,AT,.8,.65,10)
-        a,b = (expander_cycle(*args,recovery=r) for r in (0,.5))
-        self.assertEqual(a.fraction,b.fraction)
-        self.assertAlmostEqual(a.work-b.work,.4*isentropic_drop(200,40*AT,AT))
-        self.assertLess(b.energy,a.energy)
+        args = (292, 32*AT, 214, AT, .7, .74, 6)
+        a, b = (expander_cycle(*args, recovery=r) for r in (0, .6))
+        self.assertEqual(a.fraction, b.fraction)
+        self.assertAlmostEqual(a.work - b.work, .42 * isentropic_drop(214, 32*AT, AT))
+        self.assertLess(b.energy, a.energy)
+        with self.assertRaises(ValueError):
+            expander_cycle(*args, recovery=.75)
 
     def test_domains(self):
         with self.assertRaises(ValueError):
@@ -68,5 +70,3 @@ class CycleTests(unittest.TestCase):
             linde(300,5*AT,loss=100)
         with self.assertRaises(ValueError):
             linde(300,50*AT,precool=240)
-        with self.assertRaises(ValueError):
-            expander_cycle(300,40*AT,200,AT,.8,.65,10,recovery=.8)

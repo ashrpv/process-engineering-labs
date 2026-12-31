@@ -1,9 +1,9 @@
-"""Numerical checks of the hydraulic models, independent of notebook outputs."""
+"""Hydraulic balances, flow regimes and unit conversions."""
 
 import math
 import unittest
 
-from .constants import GRAVITY, STANDARD_PRESSURE_PA
+from .constants import GRAVITY, MOLECULAR_MASSES, STANDARD_PRESSURE_PA
 from .correlations import (
     critical_re_coil, interpolate, mean_to_centerline, straight_valve_zeta,
     viscosity_by_reference,
@@ -22,14 +22,19 @@ from .network import operating_point, system_curve
 
 
 class TestHydraulics(unittest.TestCase):
+    def test_gas_mass_and_static_pressure(self):
+        mass = MOLECULAR_MASSES["CO2"]
+        self.assertEqual(mass, 44)
+        self.assertAlmostEqual(gas_density(mass, 0, 1), 1.963, places=3)
+        self.assertAlmostEqual(pressure_static(960, 2.5), 2400 * GRAVITY)
+
     def test_density_and_flow_use_absolute_pressure(self):
         atm = STANDARD_PRESSURE_PA
-        self.assertAlmostEqual(gas_density(44, 0, 1), 1.963, places=3)
         self.assertAlmostEqual(gas_density(44, 85, 2), gas_density_pa(44, 85, 2*atm))
         self.assertAlmostEqual(gas_volume(100, 2*atm, 0), 50)
         self.assertAlmostEqual(gas_volume(100, 2, 0, normal_pressure=1), 50)
-        q = gas_volume(6400, 395625, 120)
-        self.assertAlmostEqual(q * gas_density_pa(28, 120, 395625), 6400 * gas_density(28, 0, 1))
+        q = gas_volume(72, 250000, 46)
+        self.assertAlmostEqual(q * gas_density_pa(28, 46, 250000), 72 * gas_density(28, 0, 1))
         with self.assertRaises(ValueError):
             gas_density_pa(28, 10, 0)
 
@@ -70,6 +75,11 @@ class TestHydraulics(unittest.TestCase):
         with self.assertRaises(ValueError):
             shell_area(2, 1, 1)
 
+    def test_shell_hydraulic_diameter(self):
+        # Four 20 mm tubes inside a 120 mm shell. Use the full wetted perimeter.
+        diameter = equi_diameter_hull_tube(4, .02, .12)
+        self.assertAlmostEqual(diameter, (.12**2 - 4*.02**2) / (.12 + 4*.02))
+
     def test_correlations(self):
         sizes = [(30, 2), (70, 1)]
         scale = [(100, 2), (500, 1)]
@@ -101,32 +111,40 @@ class TestHydraulics(unittest.TestCase):
                 darcy_factor_from_loss(drop, 1000, speed, 10, 0.1)
 
     def test_poiseuille_matches_darcy(self):
-        rho, mu, length, d = 1230, 0.097, 110, 0.025
-        dp = pressure_static(rho, 10)
+        rho, mu, length, d = 1080, .036, 36, .016
+        dp = pressure_static(rho, 4.5)
         flow = poiseuille_flow(dp, length, d, mu)
-        self.assertAlmostEqual(flow * 60000, 6.51, delta=0.01)
+        self.assertGreater(flow, 0)
+        self.assertAlmostEqual(poiseuille_flow(dp, length, 2*d, mu) / flow, 16)
         w = flow / area(d)
         re = reynolds(w, d, rho, mu)
         self.assertLess(re, 2300)
         self.assertAlmostEqual(friction_loss(rho, w, length, d, darcy_factor(re)), dp)
 
     def test_diameter_round_trip(self):
-        q = 10 / 3600
-        d = pipe_diameter(q, 150, 10, 0.03)
-        self.assertAlmostEqual(d, 0.04915, places=5)
-        dp = friction_loss(1000, q / area(d), 150, d, 0.03)
-        self.assertAlmostEqual(dp, 1000 * GRAVITY * 10)
+        speed, bore, length, factor = 1.6, .064, 48, .022
+        q = area(bore) * speed
+        head = factor * (length/bore) * speed**2 / (2*GRAVITY)
+        d = pipe_diameter(q, length, head, factor)
+        self.assertAlmostEqual(d, bore)
+        dp = friction_loss(990, q / area(d), length, d, factor)
+        self.assertAlmostEqual(dp, 990 * GRAVITY * head)
 
     def test_meter_and_velocity_of_approach(self):
-        q = meter_flow(12708, 900, 0.076, 0.61)
-        self.assertAlmostEqual(q * 900 * 3600, 47646, delta=5)
-        venturi = meter_flow(12708, 900, 0.076, 0.61, upstream=0.152)
-        self.assertAlmostEqual(venturi / q, math.sqrt(16 / 15))
+        # The pressure difference corresponds to an ideal speed of 4 m/s.
+        args = (8000, 1000, .032, .96)
+        q = meter_flow(*args)
+        self.assertAlmostEqual(q/area(.032), .96*4)
+        venturi = meter_flow(*args, upstream=.096)
+        self.assertAlmostEqual(venturi / q, math.sqrt(81 / 80))
+        with self.assertRaises(ValueError):
+            meter_flow(*args, upstream=.032)
 
     def test_gravity_and_power(self):
-        w = gravity_velocity(7.2, 49, 0.0279, 6.5, 0.025)
-        dp = pipe_pressure(926, w, 49, 0.0279, 0.025, zeta=6.5)
-        self.assertAlmostEqual(dp, pressure_static(926, 7.2))
+        head, length, diameter, zeta, factor = 3.6, 24, .048, 3.8, .021
+        w = gravity_velocity(head, length, diameter, zeta, factor)
+        dp = pipe_pressure(980, w, length, diameter, factor, zeta=zeta)
+        self.assertAlmostEqual(dp, pressure_static(980, head))
         self.assertAlmostEqual(input_power(0.01, 100000, 0.5), 2000)
         with self.assertRaises(ValueError):
             input_power(0.01, 100000, 0)
@@ -150,12 +168,13 @@ class TestHydraulics(unittest.TestCase):
             operating_point([(1, 2), (1, 1)], 0, 1)
 
     def test_dry_rings(self):
-        re, dp = dry_ring_loss(3, 0.4, 0.70, 330, 1.204, 18.3e-6)
+        packing = (.76, 215, 1.15, 1.9e-5)
+        re, dp = dry_ring_loss(1.8, .55, *packing)
         self.assertGreater(re, 40)
-        self.assertAlmostEqual(dry_ring_loss(6, .4, .70, 330, 1.204, 18.3e-6)[1], 2*dp)
+        self.assertAlmostEqual(dry_ring_loss(3.6, .55, *packing)[1], 2*dp)
         # Below Re = 40 the pressure drop is proportional to velocity.
-        low_re, low = dry_ring_loss(3, 0.01, 0.70, 330, 1.204, 18.3e-6)
-        re2, double = dry_ring_loss(3, 0.02, 0.70, 330, 1.204, 18.3e-6)
+        low_re, low = dry_ring_loss(1.8, .012, *packing)
+        re2, double = dry_ring_loss(1.8, .024, *packing)
         self.assertLess(low_re, re2)
         self.assertLess(re2, 40)
         self.assertAlmostEqual(double, 2*low)

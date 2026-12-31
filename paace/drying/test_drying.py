@@ -56,21 +56,21 @@ class DryingTests(unittest.TestCase):
             self.assertAlmostEqual(other_gap(lmtd(a,b),b), a)
 
     def test_coil_closure(self):
-        a = Air(25,.01)
-        b = heated(a,5000,100)
-        steam,dt,area = coil(100,a,b,2e5,.1,30)
-        self.assertAlmostEqual(100,load(5000,a,b))
-        self.assertAlmostEqual(100000,steam*.9*saturation(2e5).latent/3600)
-        self.assertAlmostEqual(100000,area*30*dt)
+        start = Air(19, .008)
+        end = heated(start, 3600, 62)
+        steam, dt, area = coil(62, start, end, 150000, .04, 42)
+        self.assertAlmostEqual(load(3600, start, end), 62)
+        self.assertAlmostEqual(steam * .96 * saturation(150000).latent / 3600, 62000)
+        self.assertAlmostEqual(area * 42 * dt, 62000)
 
     def test_reheat_closure(self):
-        states = reheat_path(Air(20,.007),70,.7,3)
-        self.assertEqual(len(states),7)
-        for a,b,c in zip(states[::2],states[1::2],states[2::2]):
-            self.assertEqual(a.x,b.x)
-            self.assertAlmostEqual(b.h,c.h)
-            self.assertAlmostEqual(c.rh,.7)
-            self.assertGreater(c.x,b.x)
+        states = reheat_path(Air(26, .009), 82, .64, 4)
+        self.assertEqual(len(states), 9)
+        for a, b, c in zip(states[::2], states[1::2], states[2::2]):
+            self.assertEqual(a.x, b.x)
+            self.assertAlmostEqual(b.h, c.h)
+            self.assertAlmostEqual(c.rh, .64)
+            self.assertGreater(c.x, b.x)
 
     def test_domains(self):
         with self.assertRaises(ValueError):
